@@ -61,7 +61,9 @@ import {
   Plus,
   RefreshCw,
   Bookmark,
-  Layers
+  Layers,
+  Sun,
+  Moon
 } from "lucide-react";
 
 export default function App() {
@@ -146,7 +148,14 @@ export default function App() {
   const [sample2Content, setSample2Content] = useState("");
   const [selectedAuthorForView, setSelectedAuthorForView] = useState<any | null>(null);
   const [isIconOnly, setIsIconOnly] = useState(true);
+  const [isNightMode, setIsNightMode] = useState(() => {
+    return localStorage.getItem("r2p_theme") === "night";
+  });
   const [authorSearchQuery, setAuthorSearchQuery] = useState("");
+
+  useEffect(() => {
+    localStorage.setItem("r2p_theme", isNightMode ? "night" : "light");
+  }, [isNightMode]);
 
   const [isBasketBouncing, setIsBasketBouncing] = useState(false);
   const prevBasketCount = useRef(currentUser?.printBasketPostIds?.length || 0);
@@ -1044,7 +1053,7 @@ export default function App() {
   const totalPrice = pageCost + bindingCost + deliveryCost;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans selection:bg-orange-100 selection:text-orange-800 text-slate-800">
+    <div className={`min-h-screen flex flex-col font-sans transition-all duration-300 ${isNightMode ? "night-mode bg-[#0a0a0f] text-slate-100 selection:bg-indigo-950 selection:text-[#00ffac]" : "bg-slate-50 text-slate-800 selection:bg-orange-100 selection:text-orange-800"}`}>
       {/* Main Flex Layout with Left Sidebar */}
       <div className="flex-1 flex flex-row min-h-0 relative">
         {/* Left Sidebar navigation */}
@@ -1182,6 +1191,32 @@ export default function App() {
                   </React.Fragment>
                 );
               })}
+
+              {/* Global Theme Toggle */}
+              <div className="pt-2 border-t border-slate-100 mt-2 shrink-0">
+                <button
+                  onClick={() => setIsNightMode(!isNightMode)}
+                  title={isNightMode ? "লাইট মোড চালু করুন" : "নাইট মোড চালু করুন"}
+                  className={`w-full ${isIconOnly ? "p-3 justify-center" : "p-3 justify-start gap-3"} rounded-2xl transition-all duration-300 cursor-pointer flex items-center border border-transparent ${
+                    isNightMode 
+                      ? "bg-slate-800 text-amber-400 hover:bg-slate-700" 
+                      : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+                  }`}
+                >
+                  {isNightMode ? (
+                    <Sun className="w-5 h-5 shrink-0 text-amber-400" />
+                  ) : (
+                    <Moon className="w-5 h-5 shrink-0 text-slate-500" />
+                  )}
+                  {!isIconOnly && (
+                    <div className="text-left">
+                      <p className={`text-xs font-bold leading-none ${isNightMode ? "text-amber-400" : "text-slate-700"}`}>
+                        {isNightMode ? "লাইট মোড" : "নাইট মোড"}
+                      </p>
+                    </div>
+                  )}
+                </button>
+              </div>
             </nav>
           </div>
 

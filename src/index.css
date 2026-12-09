@@ -85,3 +85,120 @@ body {
 .excel-table tr:hover td {
   background-color: #f8fafc;
 }
+
+/* HIGH-CONTRAST NIGHT MODE */
+.night-mode {
+  background-color: #08090d !important;
+  color: #e2e8f0 !important;
+}
+
+/* Sidebar & General panels override */
+.night-mode aside {
+  background-color: #0d0f14 !important;
+  border-color: #1a1e28 !important;
+}
+
+/* White background components */
+.night-mode .bg-white {
+  background-color: #0f121d !important;
+  color: #e2e8f0 !important;
+}
+
+/* Card borders and dividers */
+.night-mode .border-slate-200,
+.night-mode .border-slate-100,
+.night-mode .border-slate-150,
+.night-mode .border-gray-200,
+.night-mode .border-slate-300 {
+  border-color: #1e2436 !important;
+}
+
+/* Text primary */
+.night-mode .text-slate-900,
+.night-mode .text-slate-800,
+.night-mode .text-slate-700,
+.night-mode .text-gray-900,
+.night-mode .text-gray-800,
+.night-mode .text-gray-700 {
+  color: #f8fafc !important;
+}
+
+/* Text secondary */
+.night-mode .text-slate-600,
+.night-mode .text-slate-500,
+.night-mode .text-slate-400,
+.night-mode .text-gray-600,
+.night-mode .text-gray-500,
+.night-mode .text-gray-400 {
+  color: #94a3b8 !important;
+}
+
+/* Background Slate classes overrides */
+.night-mode .bg-slate-50,
+.night-mode .bg-slate-100,
+.night-mode .bg-slate-100\/80,
+.night-mode .bg-gray-50,
+.night-mode .bg-slate-100\/50,
+.night-mode .bg-slate-200\/50 {
+  background-color: #141824 !important;
+}
+
+/* Hovers */
+.night-mode .hover\:bg-slate-50:hover,
+.night-mode .hover\:bg-slate-100:hover,
+.night-mode .hover\:bg-gray-50:hover {
+  background-color: #1e2538 !important;
+  color: #f8fafc !important;
+}
+
+/* Modal and Reader styling */
+.night-mode .modal-content,
+.night-mode .reader-bg,
+.night-mode [role="dialog"] {
+  background-color: #0b0d16 !important;
+  color: #f1f5f9 !important;
+  border-color: #1f273d !important;
+}
+
+/* Input Fields */
+.night-mode input,
+.night-mode textarea,
+.night-mode select {
+  background-color: #131722 !important;
+  color: #f8fafc !important;
+  border-color: #20273a !important;
+}
+.night-mode input::placeholder,
+.night-mode textarea::placeholder {
+  color: #64748b !important;
+}
+
+/* Buttons default background */
+.night-mode .bg-slate-50,
+.night-mode .bg-slate-100 {
+  background-color: #131722 !important;
+}
+
+/* Accent overlays */
+.night-mode .shadow-xs,
+.night-mode .shadow-sm,
+.night-mode .shadow-md,
+.night-mode .shadow-lg {
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6) !important;
+}
+
+/* Excel tables in Night Mode */
+.night-mode .excel-table th {
+  color: #94a3b8;
+  background-color: #131722;
+  border-color: #1e2436;
+}
+.night-mode .excel-table td {
+  border-color: #1e2436;
+  color: #cbd5e1;
+  background-color: #0f121d;
+}
+.night-mode .excel-table tr:hover td {
+  background-color: #1e2538;
+}
+
