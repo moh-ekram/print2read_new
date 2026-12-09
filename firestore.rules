@@ -2,131 +2,223 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Default-deny catch-all safety net
+
+    // =========================================================================
+    // ০. ডিফল্ট ডিনাই সেফটি নেট (সকল অজানা পাথ বন্ধ)
+    // =========================================================================
     match /{document=**} {
       allow read, write: if false;
     }
-    
-    // Helper functions
+
+    // =========================================================================
+    // ১. গ্লোবাল হেল্পার ফাংশন (Authentication, Admin & Validation)
+    // =========================================================================
     function isAuthenticated() {
       return request.auth != null;
     }
-    
+
+    function isVerifiedUser() {
+      return isAuthenticated() &&
+        (!('email_verified' in request.auth.token) || request.auth.token.email_verified == true);
+    }
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
-    
+
+    // শুধুমাত্র mohammad.001ekram@gmail.com (ভেরিফায়েড ইমেইল) অ্যাডমিন প্যানেল ও অ্যাডমিন অ্যাক্সেস পাবে
+    function isAdmin() {
+      return isAuthenticated() &&
+        'email' in request.auth.token &&
+        request.auth.token.email == 'mohammad.001ekram@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function userDocExists(userId) {
       return exists(/databases/$(database)/documents/users/$(userId));
     }
-    
+
     function getUserRole(userId) {
-      return userDocExists(userId) ? get(/databases/$(database)/documents/users/$(userId)).data.role : 'reader';
-    }
-    
-    function isAdmin() {
-      return isAuthenticated() && (
-        ('email' in request.auth.token && request.auth.token.email == 'admin@readtoprint.com') ||
-        ('email' in request.auth.token && request.auth.token.email == 'mohammad.001ekram@gmail.com') ||
-        ('email' in request.auth.token && request.auth.token.email == 'dusahityaparishad@gmail.com') ||
-        getUserRole(request.auth.uid) == 'admin'
-      );
+      return userDocExists(userId)
+        ? get(/databases/$(database)/documents/users/$(userId)).data.role
+        : 'reader';
     }
 
-    // 1. Users Collection
+    // =========================================================================
+    // ২. users কালেকশন (ব্যক্তিগত প্রোফাইল ও রোল সুরক্ষা)
+    // - লিস্ট (সকল ইউজার দেখা) শুধুমাত্র অ্যাডমিনের জন্য।
+    // - নিজের ডকুমেন্ট নিজে তৈরি করতে পারবে; তবে নরমাল ইউজাররা শুধুমাত্র 'reader' রোল পাবে।
+    // - নরমাল ইউজার কখনোই নিজের বা অন্যের 'role' পরিবর্তন করতে পারবে না।
+    // =========================================================================
     match /users/{userId} {
-      allow read: if isAuthenticated();
-      allow create: if isOwner(userId) || isAdmin();
-      allow update: if isAuthenticated() && (
+      // ইউজারের প্রোফাইল পড়া (অথবা বাস্কেট পেমেন্টের সময় লেখকের কয়েন আপডেটের জন্য get)
+      allow get: if isOwner(userId) || isAdmin() || isAuthenticated();
+      allow list: if isAdmin();
+
+      allow create: if isAuthenticated()
+        && isValidId(userId)
+        && (isOwner(userId) || isAdmin())
+        && request.resource.data.uid == userId
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 120
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 200
+        && request.resource.data.coins is number
+        && request.resource.data.coins >= 0
+        && request.resource.data.currentBalance is number
+        && request.resource.data.currentBalance >= 0
+        && (
+          (isAdmin() && request.resource.data.role == 'admin') ||
+          (!isAdmin() && request.resource.data.role == 'reader')
+        );
+
+      allow update: if isAuthenticated() && isValidId(userId) && (
+        // অ্যাডমিন যেকোনো ইউজারের ডাটা ও রোল (যেমন writer অনুমোদন) আপডেট করতে পারবে
         isAdmin() ||
-        // Owner can update everything EXCEPT their role (unless their role doesn't change or they have an admin email)
-        (isOwner(userId) && (
-          !('role' in request.resource.data) || 
-          !('role' in resource.data) || 
-          request.resource.data.role == resource.data.role ||
-          // Admin emails can elevate themselves to admin role
-          ('email' in request.auth.token && request.auth.token.email == 'admin@readtoprint.com') ||
-          ('email' in request.auth.token && request.auth.token.email == 'mohammad.001ekram@gmail.com') ||
-          ('email' in request.auth.token && request.auth.token.email == 'dusahityaparishad@gmail.com')
-        )) ||
-        // Transactional updates to another user (e.g., paying an author during basket actions)
-        (!isOwner(userId) && (
-          // Ensure they don't change core profile info like role, displayName, or email
-          (!('role' in request.resource.data) || !('role' in resource.data) || request.resource.data.role == resource.data.role) &&
-          (!('displayName' in request.resource.data) || !('displayName' in resource.data) || request.resource.data.displayName == resource.data.displayName) &&
-          (!('email' in request.resource.data) || !('email' in resource.data) || request.resource.data.email == resource.data.email) &&
-          // Ensure coins and balance are not decreased
-          (!('coins' in request.resource.data) || !('coins' in resource.data) || request.resource.data.coins >= resource.data.coins) &&
-          (!('currentBalance' in request.resource.data) || !('currentBalance' in resource.data) || request.resource.data.currentBalance >= resource.data.currentBalance)
-        ))
+
+        // ইউজার নিজের প্রোফাইল, কয়েন, বুকমার্ক, বাস্কেট আপডেট করতে পারবে — কিন্তু role বদলাতে পারবে না
+        (isOwner(userId) &&
+          request.resource.data.uid == resource.data.uid &&
+          request.resource.data.role == resource.data.role &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'displayName', 'bio', 'email', 'coins', 'currentBalance',
+            'bookmarkedPostIds', 'printBasketPostIds', 'followingAuthors'
+          ])
+        ) ||
+
+        // অন্য ইউজার কোনো লেখকের লেখা বাস্কেটে যুক্ত করলে শুধু লেখকের coins ও currentBalance বাড়াতে পারবে
+        (!isOwner(userId) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['coins', 'currentBalance']) &&
+          request.resource.data.coins >= resource.data.coins &&
+          request.resource.data.currentBalance >= resource.data.currentBalance
+        )
       );
+
       allow delete: if isAdmin();
     }
 
-    // 2. Posts Collection
+    // =========================================================================
+    // ৩. posts কালেকশন (প্রকাশিত প্রবন্ধ, গল্প ও কবিতা)
+    // - সবাই পড়তে পারবে (Public)।
+    // - শুধুমাত্র অনুমোদিত writer বা admin নতুন লেখা প্রকাশ করতে পারবে।
+    // =========================================================================
     match /posts/{postId} {
-      allow read: if true; // Publicly readable
-      allow create: if isAuthenticated() && (getUserRole(request.auth.uid) == 'writer' || isAdmin());
-      allow update: if isAuthenticated() && (
-        request.resource.data.authorId == request.auth.uid || 
-        isAdmin() || 
-        // Allow view count or print count adjustments safely
-        (!('viewCount' in request.resource.data) || !('viewCount' in resource.data) || request.resource.data.viewCount >= resource.data.viewCount) ||
-        (!('addToPrintCount' in request.resource.data) || !('addToPrintCount' in resource.data) || request.resource.data.addToPrintCount >= resource.data.addToPrintCount - 1)
+      allow read: if true;
+
+      allow create: if isAuthenticated()
+        && isValidId(postId)
+        && (getUserRole(request.auth.uid) == 'writer' || isAdmin())
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 300
+        && request.resource.data.content is string
+        && request.resource.data.content.size() > 0
+        && request.resource.data.content.size() <= 50000;
+
+      allow update: if isAuthenticated() && isValidId(postId) && (
+        isAdmin() ||
+        (resource.data.authorId == request.auth.uid &&
+          request.resource.data.authorId == resource.data.authorId &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'title', 'excerpt', 'content', 'priceCoins', 'priceMoney'
+          ])
+        ) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewCount']) &&
+          request.resource.data.viewCount >= resource.data.viewCount
+        ) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['addToPrintCount']) &&
+          request.resource.data.addToPrintCount >= 0
+        )
       );
-      allow delete: if isAuthenticated() && (resource.data.authorId == request.auth.uid || isAdmin());
+
+      allow delete: if isAuthenticated() && isValidId(postId) && (resource.data.authorId == request.auth.uid || isAdmin());
     }
 
-    // 3. Transactions Collection
+    // =========================================================================
+    // ৪. transactions কালেকশন (কয়েন কেনা ও খরচের হিসাব)
+    // - ইউজার কেবল নিজের লেনদেন দেখতে ও তৈরি করতে পারবে। অ্যাডমিন সব দেখতে পারবে।
+    // =========================================================================
     match /transactions/{transactionId} {
-      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isAuthenticated() && (request.resource.data.userId == request.auth.uid || isAdmin());
+      allow get, list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated()
+        && isValidId(transactionId)
+        && (request.resource.data.userId == request.auth.uid || isAdmin())
+        && request.resource.data.amountCoins is number
+        && request.resource.data.amountMoney is number;
       allow update, delete: if isAdmin();
     }
 
-    // 4. Withdraw Requests Collection
+    // =========================================================================
+    // ৫. withdrawRequests কালেকশন (লেখকের টাকা উত্তোলনের আবেদন)
+    // - লেখক নিজের রিকোয়েস্ট দেখবে ও 'pending' অবস্থায় সাবমিট করবে।
+    // - অনুমোদন বা বাতিল (status update) শুধুমাত্র অ্যাডমিন করতে পারবে।
+    // =========================================================================
     match /withdrawRequests/{requestId} {
-      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isAuthenticated() && (request.resource.data.userId == request.auth.uid || isAdmin());
-      allow update: if isAdmin(); // Only admin can approve or reject
-      allow delete: if isAdmin();
+      allow get, list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated()
+        && isValidId(requestId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0;
+      allow update, delete: if isAdmin();
     }
 
-    // 5. Global History Collection
+    // =========================================================================
+    // ৬. writerApplications কালেকশন (নরমাল ইউজারের লেখক হওয়ার আবেদন)
+    // - ইউজার কেবল নিজের আবেদন দেখবে ও 'pending' অবস্থায় জমা দেবে।
+    // - অনুমোদন/বাতিল শুধুমাত্র অ্যাডমিন করবে।
+    // =========================================================================
+    match /writerApplications/{appId} {
+      allow get, list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated()
+        && isValidId(appId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update, delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // ৭. orders কালেকশন (বই প্রিন্ট অর্ডার)
+    // - ইউজার নিজের অর্ডার দেখতে ও প্লেস করতে পারবে।
+    // - প্রিন্ট ও ডেলিভারি স্ট্যাটাস পরিবর্তন শুধুমাত্র অ্যাডমিন করবে।
+    // =========================================================================
+    match /orders/{orderId} {
+      allow get, list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated()
+        && isValidId(orderId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.totalPrice is number
+        && request.resource.data.totalPrice >= 0;
+      allow update, delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // ৮. globalHistory কালেকশন (সাম্প্রতিক প্রিন্ট কার্যক্রমের ফিড)
+    // =========================================================================
     match /globalHistory/{historyId} {
       allow read: if true;
-      allow create: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidId(historyId);
       allow update, delete: if isAdmin();
     }
-    
-    // 6. Test/Connection Validation Collection
-    match /test/connection {
-      allow read, write: if true;
-    }
 
-    // 7. Writer Applications Collection
-    match /writerApplications/{appId} {
-      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isAuthenticated() && (request.resource.data.userId == request.auth.uid || isAdmin());
-      allow update: if isAdmin();
-      allow delete: if isAdmin();
-    }
-
-    // 8. Orders Collection
-    match /orders/{orderId} {
-      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isAuthenticated();
-      allow update: if isAdmin();
-      allow delete: if isAdmin();
-    }
-
-    // 9. Settlements Collection
+    // =========================================================================
+    // ৯. settlements কালেকশন (মাসিক রয়্যালটি ক্লোজিং - শুধুমাত্র অ্যাডমিন)
+    // =========================================================================
     match /settlements/{settlementId} {
-      allow read: if isAuthenticated();
-      allow create: if isAdmin();
-      allow update: if isAdmin();
-      allow delete: if isAdmin();
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // ১০. কানেকশন চেক (অ্যাপ স্টার্টআপে Firestore সংযোগ যাচাইয়ের জন্য)
+    // =========================================================================
+    match /test/connection {
+      allow read: if true;
     }
   }
 }

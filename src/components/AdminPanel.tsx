@@ -5,6 +5,13 @@
 
 import React, { useState } from "react";
 import { UserProfile, WithdrawRequest, WriterApplication, Post } from "../types";
+import { isFirebaseConfigured } from "../lib/firebase";
+import {
+  togglePostVisibilityInFirestore,
+  deletePostInFirestore,
+  approveWithdrawManualInFirestore,
+  runMonthlyClosingInFirestore
+} from "../lib/firestoreService";
 import { 
   ShieldAlert, 
   Users, 
@@ -163,17 +170,24 @@ export default function AdminPanel({
   const handleToggleVisibility = async (post: Post) => {
     const newHiddenState = !post.hidden;
     try {
-      const response = await fetch(`/api/admin/posts/${post.id}/visibility`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hidden: newHiddenState })
-      });
-      if (response.ok) {
+      if (isFirebaseConfigured) {
+        await togglePostVisibilityInFirestore(post.id, newHiddenState);
         onRefreshPosts();
         onRefreshAdminData();
         alert(`লেখাটি সফলভাবে ${newHiddenState ? "আড়াল (Hidden)" : "উন্মুক্ত (Live)"} করা হয়েছে।`);
       } else {
-        alert("ভিজিবিলিটি আপডেট করতে সমস্যা হয়েছে।");
+        const response = await fetch(`/api/admin/posts/${post.id}/visibility`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hidden: newHiddenState })
+        });
+        if (response.ok) {
+          onRefreshPosts();
+          onRefreshAdminData();
+          alert(`লেখাটি সফলভাবে ${newHiddenState ? "আড়াল (Hidden)" : "উন্মুক্ত (Live)"} করা হয়েছে।`);
+        } else {
+          alert("ভিজিবিলিটি আপডেট করতে সমস্যা হয়েছে।");
+        }
       }
     } catch (e) {
       console.error(e);
@@ -187,15 +201,22 @@ export default function AdminPanel({
       return;
     }
     try {
-      const response = await fetch(`/api/admin/posts/${postId}`, {
-        method: "DELETE"
-      });
-      if (response.ok) {
+      if (isFirebaseConfigured) {
+        await deletePostInFirestore(postId);
         onRefreshPosts();
         onRefreshAdminData();
         alert("লেখাটি সফলভাবে চিরতরে ডিলিট করা হয়েছে।");
       } else {
-        alert("ডিলিট করা সম্ভব হয়নি।");
+        const response = await fetch(`/api/admin/posts/${postId}`, {
+          method: "DELETE"
+        });
+        if (response.ok) {
+          onRefreshPosts();
+          onRefreshAdminData();
+          alert("লেখাটি সফলভাবে চিরতরে ডিলিট করা হয়েছে।");
+        } else {
+          alert("ডিলিট করা সম্ভব হয়নি।");
+        }
       }
     } catch (e) {
       console.error(e);
@@ -214,18 +235,25 @@ export default function AdminPanel({
     }
     setIsSettling(true);
     try {
-      const response = await fetch("/api/admin/settlements", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ budgetPool: Number(budgetPool) })
-      });
-      if (response.ok) {
+      if (isFirebaseConfigured) {
+        await runMonthlyClosingInFirestore(Number(budgetPool));
         onRefreshAdminData();
         onRefreshPosts();
         alert("অভিনন্দন! চলতি মাসের রয়্যালটি সেটেলমেন্ট এবং ক্লোজিং সফলভাবে সম্পন্ন হয়েছে ও সেটেলমেন্ট আর্কাইভে সেভ করা হয়েছে।");
       } else {
-        const err = await response.json();
-        alert(err.error || "সেটেলমেন্ট সম্পন্ন করতে সমস্যা হয়েছে।");
+        const response = await fetch("/api/admin/settlements", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ budgetPool: Number(budgetPool) })
+        });
+        if (response.ok) {
+          onRefreshAdminData();
+          onRefreshPosts();
+          alert("অভিনন্দন! চলতি মাসের রয়্যালটি সেটেলমেন্ট এবং ক্লোজিং সফলভাবে সম্পন্ন হয়েছে ও সেটেলমেন্ট আর্কাইভে সেভ করা হয়েছে।");
+        } else {
+          const err = await response.json();
+          alert(err.error || "সেটেলমেন্ট সম্পন্ন করতে সমস্যা হয়েছে।");
+        }
       }
     } catch (e) {
       console.error(e);
@@ -239,14 +267,20 @@ export default function AdminPanel({
   const handleApprovePayout = async (requestId: string, status: "approved" | "rejected") => {
     try {
       if (status === "approved") {
-        const response = await fetch(`/api/admin/withdraw/${requestId}/pay`, {
-          method: "POST"
-        });
-        if (response.ok) {
+        if (isFirebaseConfigured) {
+          await approveWithdrawManualInFirestore(requestId);
           onRefreshAdminData();
           alert("ক্যাশআউট রিকোয়েস্টটি ম্যানুয়ালি পেইড হিসেবে সফলভাবে অনুমোদন করা হয়েছে।");
         } else {
-          alert("অ্যাকশন সম্পন্ন করা সম্ভব হয়নি।");
+          const response = await fetch(`/api/admin/withdraw/${requestId}/pay`, {
+            method: "POST"
+          });
+          if (response.ok) {
+            onRefreshAdminData();
+            alert("ক্যাশআউট রিকোয়েস্টটি ম্যানুয়ালি পেইড হিসেবে সফলভাবে অনুমোদন করা হয়েছে।");
+          } else {
+            alert("অ্যাকশন সম্পন্ন করা সম্ভব হয়নি।");
+          }
         }
       } else {
         await onApproveWithdraw(requestId, "rejected");

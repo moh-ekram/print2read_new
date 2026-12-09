@@ -5,6 +5,8 @@
 
 import React, { useState } from "react";
 import { CoinTransaction, UserProfile } from "../types";
+import { isFirebaseConfigured } from "../lib/firebase";
+import { handleUserActionInFirestore } from "../lib/firestoreService";
 import { Coins, Wallet, Landmark, TrendingUp, Sparkles, Check, ChevronRight, X } from "lucide-react";
 
 interface CoinsModalProps {
@@ -33,24 +35,39 @@ export default function CoinsModal({
     setLoading(`${coinsAmount}`);
     setSuccessMsg("");
     try {
-      const response = await fetch(`/api/users/${profile.uid}/action`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          actionType: "buy_coins",
+      if (isFirebaseConfigured) {
+        const result = await handleUserActionInFirestore(profile.uid, "buy_coins", {
           amountCoins: coinsAmount,
           amountMoney: moneyAmount
-        })
-      });
-      if (response.ok) {
-        const data = await response.json();
-        onUpdateProfile(data.user);
-        onRefreshTransactions();
-        setSuccessMsg(`অভিনন্দন! আপনি সফলভাবে ${coinsAmount}টি কয়েন ক্রয় করেছেন।`);
-        setTimeout(() => setSuccessMsg(""), 4000);
+        });
+        if (result && result.success && result.user) {
+          onUpdateProfile(result.user as UserProfile);
+          onRefreshTransactions();
+          setSuccessMsg(`অভিনন্দন! আপনি সফলভাবে ${coinsAmount}টি কয়েন ক্রয় করেছেন।`);
+          setTimeout(() => setSuccessMsg(""), 4000);
+        } else {
+          alert("ক্রয় সম্পন্ন করা সম্ভব হয়নি।");
+        }
       } else {
-        const err = await response.json();
-        alert(err.error || "ক্রয় সম্পন্ন করা সম্ভব হয়নি।");
+        const response = await fetch(`/api/users/${profile.uid}/action`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            actionType: "buy_coins",
+            amountCoins: coinsAmount,
+            amountMoney: moneyAmount
+          })
+        });
+        if (response.ok) {
+          const data = await response.json();
+          onUpdateProfile(data.user);
+          onRefreshTransactions();
+          setSuccessMsg(`অভিনন্দন! আপনি সফলভাবে ${coinsAmount}টি কয়েন ক্রয় করেছেন।`);
+          setTimeout(() => setSuccessMsg(""), 4000);
+        } else {
+          const err = await response.json();
+          alert(err.error || "ক্রয় সম্পন্ন করা সম্ভব হয়নি।");
+        }
       }
     } catch (e) {
       console.error(e);

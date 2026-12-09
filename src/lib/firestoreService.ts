@@ -4,13 +4,21 @@ import {
   getDoc, 
   getDocs, 
   setDoc, 
-  updateDoc, 
+  updateDoc,
+  deleteDoc,
   query, 
   where, 
-  orderBy, 
+  orderBy,
+  limit,
   runTransaction
 } from "firebase/firestore";
-import { firebaseDb, handleFirestoreError, OperationType } from "./firebase";
+import { firebaseAuth, firebaseDb, handleFirestoreError, OperationType } from "./firebase";
+
+export const ADMIN_EMAIL = "mohammad.001ekram@gmail.com";
+
+export function isAdminEmail(email?: string | null): boolean {
+  return (email || "").toLowerCase().trim() === ADMIN_EMAIL;
+}
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs = 5000, errorMessage = "Firestore operation timed out"): Promise<T> {
   let timeoutId: any;
@@ -155,38 +163,25 @@ const initialData = {
   ]
 };
 
-// Check and seed default collections
+// Check and seed default collections (Admin only so regular users never hit permission errors on empty DB)
 export async function seedFirestoreIfNeeded(): Promise<void> {
   if (!firebaseDb) return;
-  const path = "posts";
+  const currentEmail = firebaseAuth?.currentUser?.email;
+  if (!isAdminEmail(currentEmail)) return;
   try {
-    const postsSnap = await getDocs(collection(firebaseDb, "posts"));
+    const postsSnap = await getDocs(query(collection(firebaseDb, "posts"), limit(1)));
     if (postsSnap.empty) {
-      console.log("Firestore empty. Seeding default data...");
-      // Seed posts
+      console.log("Firestore empty. Seeding default posts for admin...");
       for (const post of initialData.posts) {
         await setDoc(doc(firebaseDb, "posts", post.id), post);
       }
-      // Seed users
-      for (const user of initialData.users) {
-        await setDoc(doc(firebaseDb, "users", user.uid), user);
-      }
-      // Seed transactions
-      for (const tx of initialData.transactions) {
-        await setDoc(doc(firebaseDb, "transactions", tx.id), tx);
-      }
-      // Seed withdraw requests
-      for (const wr of initialData.withdrawRequests) {
-        await setDoc(doc(firebaseDb, "withdrawRequests", wr.id), wr);
-      }
-      // Seed global history
       for (const gh of initialData.globalHistory) {
         await setDoc(doc(firebaseDb, "globalHistory", gh.id), gh);
       }
       console.log("Firestore successfully seeded with default data.");
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+    console.warn("Seed check skipped or denied:", error);
   }
 }
 
@@ -197,7 +192,7 @@ export async function fetchPostsFromFirestore() {
   try {
     await seedFirestoreIfNeeded();
     const postsRef = collection(firebaseDb, "posts");
-    const q = query(postsRef, orderBy("createdAt", "desc"));
+    const q = query(postsRef, orderBy("createdAt", "desc"), limit(100));
     const querySnapshot = await getDocs(q);
     const posts: any[] = [];
     querySnapshot.forEach((docSnap) => {
@@ -220,43 +215,52 @@ export async function getUserProfileFromFirestore(uid: string, defaultData?: { d
 
     if (userSnap.exists()) {
       const data = userSnap.data();
-      let emailVal = data.email || defaultData?.email;
+      let emailVal = data.email || defaultData?.email || "";
       let needsUpdate = false;
-      
-      // If the email field is empty or contains the placeholder "@readtoprint.com", update it with their real email if available
+
       if ((!data.email || data.email.endsWith("@readtoprint.com")) && defaultData?.email && !defaultData.email.endsWith("@readtoprint.com")) {
         emailVal = defaultData.email;
         needsUpdate = true;
       }
 
-      let roleVal = data.role;
-      // Force admin role for the specified user
-      if (emailVal?.toLowerCase().trim() === "mohammad.001ekram@gmail.com" && data.role !== "admin") {
-        roleVal = "admin";
+      let roleVal = data.role || "reader";
+      if (isAdminEmail(emailVal)) {
+        if (roleVal !== "admin") {
+          roleVal = "admin";
+          needsUpdate = true;
+        }
+      } else if (roleVal === "admin") {
+        // Only ADMIN_EMAIL can hold admin role
+        roleVal = "reader";
         needsUpdate = true;
       }
 
+      const updateFields: Record<string, any> = {};
       if (needsUpdate) {
-        await updateDoc(userDocRef, { email: emailVal, role: roleVal });
+        updateFields.email = emailVal;
+        updateFields.role = roleVal;
+      }
+      if ((!data.displayName || data.displayName === "User") && defaultData?.displayName) {
+        updateFields.displayName = defaultData.displayName;
+        data.displayName = defaultData.displayName;
+      }
+
+      if (Object.keys(updateFields).length > 0) {
+        await updateDoc(userDocRef, updateFields);
         data.email = emailVal;
         data.role = roleVal;
       }
 
       return { uid, ...data };
     } else {
-      // Lazy Create User Profile
-      let emailVal = defaultData?.email || (uid.includes("@") ? uid : `${uid}@readtoprint.com`);
-      let roleVal = defaultData?.role || "reader";
-
-      // Force admin role for the specified user
-      if (emailVal?.toLowerCase().trim() === "mohammad.001ekram@gmail.com") {
-        roleVal = "admin";
-      }
+      // Lazy Create User Profile: ADMIN_EMAIL gets admin, all others start as normal reader users
+      const emailVal = defaultData?.email || (uid.includes("@") ? uid : "");
+      const roleVal = isAdminEmail(emailVal) ? "admin" : "reader";
 
       const newUser = {
         uid,
         email: emailVal,
-        displayName: defaultData?.displayName || uid.split("-")[0] || "User",
+        displayName: defaultData?.displayName || (emailVal ? emailVal.split("@")[0] : "User"),
         role: roleVal,
         coins: 100,
         currentBalance: 200,
@@ -274,7 +278,7 @@ export async function getUserProfileFromFirestore(uid: string, defaultData?: { d
   }
 }
 
-// Save or Update user profile
+// Save or Update user profile (non-privileged profile fields only)
 export async function saveUserProfileToFirestore(uid: string, profileData: { displayName?: string; bio?: string; role?: string; email?: string }) {
   if (!firebaseDb) return null;
   const path = `users/${uid}`;
@@ -284,18 +288,25 @@ export async function saveUserProfileToFirestore(uid: string, profileData: { dis
     let finalProfile: any = {};
 
     if (userSnap.exists()) {
+      const existingData = userSnap.data();
+      const safeUpdate: Record<string, any> = {};
+      if (profileData.displayName !== undefined) safeUpdate.displayName = profileData.displayName;
+      if (profileData.bio !== undefined) safeUpdate.bio = profileData.bio;
+      if (profileData.email !== undefined) safeUpdate.email = profileData.email;
+
       finalProfile = {
-        ...userSnap.data(),
-        ...profileData
+        ...existingData,
+        ...safeUpdate
       };
-      await updateDoc(userDocRef, profileData);
+      await updateDoc(userDocRef, safeUpdate);
     } else {
-      const emailVal = profileData.email || (uid.includes("@") ? uid : `${uid}@readtoprint.com`);
+      const emailVal = profileData.email || (uid.includes("@") ? uid : "");
+      const roleVal = isAdminEmail(emailVal) ? "admin" : "reader";
       finalProfile = {
         uid,
         email: emailVal,
-        displayName: profileData.displayName || "User",
-        role: profileData.role || "reader",
+        displayName: profileData.displayName || (emailVal ? emailVal.split("@")[0] : "User"),
+        role: roleVal,
         coins: 100,
         currentBalance: 200,
         bookmarkedPostIds: [],
@@ -948,6 +959,128 @@ export async function fetchUserOrdersFromFirestore(userId: string) {
   } catch (error) {
     console.error("Failed to fetch user orders from firestore:", error);
     return [];
+  }
+}
+
+// Fetch public global print history (available to all users)
+export async function fetchPublicGlobalHistoryFromFirestore() {
+  if (!firebaseDb) return [];
+  try {
+    const q = query(collection(firebaseDb, "globalHistory"), limit(20));
+    const snap = await getDocs(q);
+    const items: any[] = [];
+    snap.forEach((docSnap) => {
+      items.push(docSnap.data());
+    });
+    return items.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  } catch (error) {
+    console.error("Failed to fetch public global history:", error);
+    return [];
+  }
+}
+
+// Fetch writer applications belonging to a specific user
+export async function fetchMyWriterApplicationsFromFirestore(userId: string) {
+  if (!firebaseDb) return [];
+  try {
+    const q = query(
+      collection(firebaseDb, "writerApplications"),
+      where("userId", "==", userId)
+    );
+    const snap = await getDocs(q);
+    const apps: any[] = [];
+    snap.forEach((docSnap) => {
+      apps.push(docSnap.data());
+    });
+    return apps.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  } catch (error) {
+    console.error("Failed to fetch user writer applications:", error);
+    return [];
+  }
+}
+
+// Admin: toggle post visibility
+export async function togglePostVisibilityInFirestore(postId: string, hidden: boolean) {
+  if (!firebaseDb) return null;
+  const path = `posts/${postId}`;
+  try {
+    await updateDoc(doc(firebaseDb, "posts", postId), { hidden });
+    return { success: true };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    return null;
+  }
+}
+
+// Admin: delete post permanently
+export async function deletePostInFirestore(postId: string) {
+  if (!firebaseDb) return null;
+  const path = `posts/${postId}`;
+  try {
+    await deleteDoc(doc(firebaseDb, "posts", postId));
+    return { success: true };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    return null;
+  }
+}
+
+// Admin: approve withdraw manually as paid
+export async function approveWithdrawManualInFirestore(requestId: string) {
+  if (!firebaseDb) return null;
+  const path = `withdrawRequests/${requestId}`;
+  try {
+    await updateDoc(doc(firebaseDb, "withdrawRequests", requestId), { status: "approved" });
+    return { success: true };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    return null;
+  }
+}
+
+// Admin: monthly royalty settlement across writers
+export async function runMonthlyClosingInFirestore(budgetPool: number) {
+  if (!firebaseDb) return null;
+  const path = "settlements";
+  try {
+    const usersSnap = await getDocs(query(collection(firebaseDb, "users"), where("role", "==", "writer")));
+    const writers: any[] = [];
+    usersSnap.forEach((docSnap) => {
+      const u = docSnap.data();
+      if ((u.coins || 0) > 0) {
+        writers.push({ ref: docSnap.ref, data: u });
+      }
+    });
+
+    const totalCoinsSettled = writers.reduce((sum, w) => sum + (w.data.coins || 0), 0);
+    if (totalCoinsSettled <= 0) {
+      throw new Error("কোনো লেখকের অপরিশোধিত রয়্যালটি কয়েন নেই।");
+    }
+
+    const coinRateBDT = budgetPool / totalCoinsSettled;
+
+    for (const w of writers) {
+      const earnedBDT = Math.round((w.data.coins || 0) * coinRateBDT);
+      await updateDoc(w.ref, {
+        coins: 0,
+        currentBalance: (w.data.currentBalance || 0) + earnedBDT
+      });
+    }
+
+    const settlementId = "set-" + Date.now();
+    const newSettlement = {
+      id: settlementId,
+      budgetPool,
+      totalCoinsSettled,
+      coinRateBDT: Number(coinRateBDT.toFixed(2)),
+      writersCount: writers.length,
+      timestamp: new Date().toISOString()
+    };
+    await setDoc(doc(firebaseDb, "settlements", settlementId), newSettlement);
+    return { success: true, settlement: newSettlement };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    return null;
   }
 }
 

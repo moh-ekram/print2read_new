@@ -4,58 +4,61 @@
  */
 
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getAuth, Auth } from "firebase/auth";
+import { getAuth, Auth, GoogleAuthProvider } from "firebase/auth";
 import { getFirestore, Firestore, doc, getDocFromServer } from "firebase/firestore";
+import appletConfig from "../../firebase-applet-config.json";
 
-// Real Firebase Configuration structure using VITE_ prefix environment variables
 const env = (import.meta as any).env || {};
 
 const firebaseConfig = {
-  apiKey: env.VITE_FIREBASE_API_KEY || "AIzaSyAvRhzJrt8YlELCTWqFOr4AMns8Q5zIp3k",
-  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || "readtoprint.firebaseapp.com",
-  projectId: env.VITE_FIREBASE_PROJECT_ID || "readtoprint",
-  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || "readtoprint.firebasestorage.app",
-  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || "776993866881",
-  appId: env.VITE_FIREBASE_APP_ID || "1:776993866881:web:964a9b0c3f945cf3687980",
+  apiKey: env.VITE_FIREBASE_API_KEY || appletConfig.apiKey,
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || appletConfig.authDomain,
+  projectId: env.VITE_FIREBASE_PROJECT_ID || appletConfig.projectId,
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || appletConfig.storageBucket,
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || appletConfig.messagingSenderId,
+  appId: env.VITE_FIREBASE_APP_ID || appletConfig.appId,
   measurementId: env.VITE_FIREBASE_MEASUREMENT_ID || undefined,
+  firestoreDatabaseId: (appletConfig as any).firestoreDatabaseId || undefined,
 };
 
-// Check if valid Firebase credentials are provided
-const isFirebaseConfigured = !!(
-  env.VITE_FIREBASE_API_KEY && 
-  env.VITE_FIREBASE_API_KEY !== "YOUR_FIREBASE_API_KEY" &&
-  env.VITE_FIREBASE_API_KEY !== "AIzaSyAvRhzJrt8YlELCTWqFOr4AMns8Q5zIp3k"
+// Check if valid Firebase credentials are provided (from env or firebase-applet-config.json)
+const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey &&
+  firebaseConfig.projectId &&
+  firebaseConfig.apiKey !== "YOUR_FIREBASE_API_KEY" &&
+  firebaseConfig.projectId !== "remixed-project-id"
 );
 
 let firebaseApp;
 let firebaseAuth: Auth | null = null;
 let firebaseDb: Firestore | null = null;
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
 
 if (isFirebaseConfigured) {
   try {
     firebaseApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
     firebaseAuth = getAuth(firebaseApp);
-    firebaseDb = getFirestore(firebaseApp);
-    console.log("Firebase initialized successfully with real configuration.");
+    firebaseDb = firebaseConfig.firestoreDatabaseId
+      ? getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId)
+      : getFirestore(firebaseApp);
 
-    // Validate connection to Firestore as required by platform constraints
+    // Validate connection to Firestore on startup
     const testConnection = async () => {
       try {
         await getDocFromServer(doc(firebaseDb!, "test", "connection"));
       } catch (error) {
         if (error instanceof Error && error.message.includes("the client is offline")) {
           console.error("Please check your Firebase configuration: Client is offline.");
-        } else {
-          console.log("Firestore connection test completed (expected if database is empty/unconfigured):", error);
         }
       }
     };
     testConnection();
   } catch (error) {
-    console.warn("Failed to initialize Firebase with real credentials, falling back to Sandbox:", error);
+    console.warn("Failed to initialize Firebase:", error);
   }
 } else {
-  console.log("No Firebase config found. Running in high-fidelity local Sandbox mode.");
+  console.log("No Firebase config found. Running in local Sandbox mode.");
 }
 
 export enum OperationType {
@@ -81,7 +84,7 @@ export interface FirestoreErrorInfo {
       providerId?: string | null;
       email?: string | null;
     }[];
-  }
+  };
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
@@ -105,4 +108,4 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
-export { firebaseAuth, firebaseDb, isFirebaseConfigured };
+export { firebaseAuth, firebaseDb, googleProvider, isFirebaseConfigured };

@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered user profile (reader, writer, or admin).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["reader", "writer", "admin"] },
+        "coins": { "type": "number" },
+        "currentBalance": { "type": "number" },
+        "bookmarkedPostIds": { "type": "array" },
+        "printBasketPostIds": { "type": "array" },
+        "followingAuthors": { "type": "array" },
+        "bio": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["uid", "email", "displayName", "role", "coins", "currentBalance"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Published article or literary work available for reading and print.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "excerpt": { "type": "string", "maxLength": 600 },
+        "content": { "type": "string", "maxLength": 50000 },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "viewCount": { "type": "number" },
+        "addToPrintCount": { "type": "number" },
+        "priceCoins": { "type": "number" },
+        "priceMoney": { "type": "number" },
+        "hidden": { "type": "boolean" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "title", "content", "authorId", "authorName", "createdAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Coin recharge or spending log for a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["buy_coins", "print_post", "read_post"] },
+        "amountCoins": { "type": "number" },
+        "amountMoney": { "type": "number" },
+        "postId": { "type": "string", "maxLength": 128 },
+        "postTitle": { "type": "string", "maxLength": 300 },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "userId", "type", "amountCoins", "amountMoney", "timestamp"]
+    },
+    "WithdrawRequest": {
+      "title": "WithdrawRequest",
+      "description": "Writer payout withdrawal request.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 50 },
+        "accountNumber": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "userId", "amount", "paymentMethod", "accountNumber", "status", "timestamp"]
+    },
+    "WriterApplication": {
+      "title": "WriterApplication",
+      "description": "Application submitted by a reader to become a writer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "userDisplayName": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 100 },
+        "motivation": { "type": "string", "maxLength": 2000 },
+        "sample1Title": { "type": "string", "maxLength": 300 },
+        "sample1Content": { "type": "string", "maxLength": 20000 },
+        "sample2Title": { "type": "string", "maxLength": 300 },
+        "sample2Content": { "type": "string", "maxLength": 20000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "userId", "sample1Title", "sample1Content", "sample2Title", "sample2Content", "status", "timestamp"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Physical book print order placed by a reader.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "bookTitle": { "type": "string", "maxLength": 300 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "customerAddress": { "type": "string", "maxLength": 500 },
+        "customerCity": { "type": "string", "maxLength": 50 },
+        "totalPages": { "type": "number" },
+        "totalPrice": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 50 },
+        "paymentStatus": { "type": "string", "maxLength": 50 },
+        "printingStatus": { "type": "string", "maxLength": 50 },
+        "articles": { "type": "array" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "userId", "customerName", "customerPhone", "customerAddress", "totalPrice", "timestamp"]
+    },
+    "GlobalHistory": {
+      "title": "GlobalHistory",
+      "description": "Public recent print basket activity feed.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userDisplayName": { "type": "string", "maxLength": 120 },
+        "postTitle": { "type": "string", "maxLength": 300 },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "userDisplayName", "postTitle", "timestamp"]
+    },
+    "Settlement": {
+      "title": "Settlement",
+      "description": "Monthly writer royalty settlement record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "budgetPool": { "type": "number" },
+        "totalCoinsSettled": { "type": "number" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "budgetPool", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles keyed by Firebase Auth UID."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Published literary posts."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "User coin transactions."
+    },
+    "/withdrawRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/WithdrawRequest" },
+      "description": "Writer withdrawal requests."
+    },
+    "/writerApplications/{appId}": {
+      "schema": { "$ref": "#/entities/WriterApplication" },
+      "description": "Reader applications to become a writer."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Physical print orders."
+    },
+    "/globalHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/GlobalHistory" },
+      "description": "Public print activity feed."
+    },
+    "/settlements/{settlementId}": {
+      "schema": { "$ref": "#/entities/Settlement" },
+      "description": "Monthly royalty settlement logs."
+    }
+  }
+}

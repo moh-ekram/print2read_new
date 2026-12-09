@@ -23,7 +23,10 @@ import {
   approveWriterApplicationInFirestore,
   createOrderInFirestore,
   updateOrderStatusInFirestore,
-  fetchUserOrdersFromFirestore
+  fetchUserOrdersFromFirestore,
+  fetchPublicGlobalHistoryFromFirestore,
+  fetchMyWriterApplicationsFromFirestore,
+  isAdminEmail
 } from "./lib/firestoreService";
 import CoinsModal from "./components/CoinsModal";
 import ReaderPanel from "./components/ReaderPanel";
@@ -72,11 +75,15 @@ export default function App() {
   const [transactions, setTransactions] = useState<CoinTransaction[]>([]);
   
   // Admin Data states
-  const [adminData, setAdminData] = useState<{ users: any[]; withdrawRequests: any[]; globalHistory: any[] }>({
+  const [adminData, setAdminData] = useState<{ users: any[]; withdrawRequests: any[]; globalHistory: any[]; writerApplications?: any[] }>({
     users: [],
     withdrawRequests: [],
-    globalHistory: []
+    globalHistory: [],
+    writerApplications: []
   });
+  const [publicGlobalHistory, setPublicGlobalHistory] = useState<any[]>([]);
+  const [myWriterApplications, setMyWriterApplications] = useState<any[]>([]);
+  const [authReady, setAuthReady] = useState(false);
 
   // Modal controls
   const [isAuthOpen, setIsAuthOpen] = useState(false);
@@ -187,16 +194,27 @@ export default function App() {
 
   // 1. Initial mounting and loading
   useEffect(() => {
+    const loadPublicHistory = async () => {
+      if (isFirebaseConfigured) {
+        const gh = await fetchPublicGlobalHistoryFromFirestore();
+        setPublicGlobalHistory(gh);
+      }
+    };
+
     if (isFirebaseConfigured && firebaseAuth) {
-      const unsubscribe = firebaseAuth.onAuthStateChanged((user) => {
+      const unsubscribe = firebaseAuth.onAuthStateChanged(async (user) => {
         if (user) {
-          loadUserSession(user.uid, user.email || undefined);
+          await loadUserSession(user.uid, user.email || undefined, user.displayName || undefined);
         } else {
           setCurrentUser(null);
+          setTransactions([]);
+          setOrders([]);
+          setMyWriterApplications([]);
         }
+        setAuthReady(true);
       });
       fetchPosts();
-      fetchAdminData();
+      loadPublicHistory();
       return () => unsubscribe();
     } else {
       // Sandbox mode: Restore last logged-in user if available, otherwise start as guest (null)
@@ -206,54 +224,66 @@ export default function App() {
       } else {
         setCurrentUser(null);
       }
+      setAuthReady(true);
       fetchPosts();
       fetchAdminData();
     }
   }, []);
 
-  const loadUserSession = async (uid: string, email?: string) => {
+  const loadUserSession = async (uid: string, email?: string, displayName?: string) => {
     try {
       if (isFirebaseConfigured) {
         const actualEmail = email || firebaseAuth?.currentUser?.email || undefined;
-        const profile = await getUserProfileFromFirestore(uid, actualEmail ? { email: actualEmail } : undefined);
+        const actualName = displayName || firebaseAuth?.currentUser?.displayName || undefined;
+        const profile = await getUserProfileFromFirestore(uid, {
+          ...(actualEmail ? { email: actualEmail } : {}),
+          ...(actualName ? { displayName: actualName } : {})
+        });
         if (profile) {
           const updatedProfile = { ...profile } as any;
           if (actualEmail) {
             updatedProfile.email = actualEmail;
           }
-          // Force admin privileges if the email is mohammad.001ekram@gmail.com
-          if (
-            updatedProfile.email?.toLowerCase().trim() === "mohammad.001ekram@gmail.com" ||
-            actualEmail?.toLowerCase().trim() === "mohammad.001ekram@gmail.com"
-          ) {
+          // Strictly only mohammad.001ekram@gmail.com has admin role; all others stay normal users
+          if (isAdminEmail(updatedProfile.email) || isAdminEmail(actualEmail)) {
             updatedProfile.role = "admin";
+          } else if (updatedProfile.role === "admin") {
+            updatedProfile.role = "reader";
           }
           setCurrentUser(updatedProfile as any);
           setProfileView(updatedProfile.role);
           setProfileSection(updatedProfile.role === "writer" ? "writer" : "reader");
           fetchTransactions(updatedProfile.uid);
-          if (updatedProfile.role === "admin") {
+          if (isAdminEmail(updatedProfile.email)) {
             fetchAdminData(updatedProfile);
           } else {
             fetchUserOrders(updatedProfile.uid);
+            fetchMyWriterApplicationsFromFirestore(updatedProfile.uid).then(setMyWriterApplications);
+            if (activeNavView === "admin") {
+              setActiveNavView("home");
+            }
           }
         }
       } else {
         const response = await fetch(`/api/users/${uid}`);
         if (response.ok) {
           const profile = await response.json();
-          // Force admin in sandbox mode if email matches
-          if (profile.email?.toLowerCase().trim() === "mohammad.001ekram@gmail.com") {
+          if (isAdminEmail(profile.email)) {
             profile.role = "admin";
+          } else if (profile.role === "admin") {
+            profile.role = "reader";
           }
           setCurrentUser(profile);
           setProfileView(profile.role);
           setProfileSection(profile.role === "writer" ? "writer" : "reader");
           fetchTransactions(profile.uid);
-          if (profile.role === "admin") {
+          if (isAdminEmail(profile.email)) {
             fetchAdminData(profile);
           } else {
             fetchUserOrders(profile.uid);
+            if (activeNavView === "admin") {
+              setActiveNavView("home");
+            }
           }
         }
       }
@@ -320,7 +350,7 @@ export default function App() {
 
   const fetchAdminData = async (forceProfile?: UserProfile) => {
     const userToCheck = forceProfile || currentUser;
-    if (!userToCheck || userToCheck.role !== "admin") return;
+    if (!userToCheck || !isAdminEmail(userToCheck.email)) return;
     try {
       if (isFirebaseConfigured) {
         const data = await fetchAdminDataFromFirestore();
@@ -348,17 +378,25 @@ export default function App() {
   // 2. Interactive Handlers
   const handleAuthSuccess = (profile: UserProfile) => {
     const updatedProfile = { ...profile };
-    if (updatedProfile.email?.toLowerCase().trim() === "mohammad.001ekram@gmail.com") {
+    if (isAdminEmail(updatedProfile.email)) {
       updatedProfile.role = "admin";
+    } else if (updatedProfile.role === "admin") {
+      updatedProfile.role = "reader";
     }
     setCurrentUser(updatedProfile as any);
     setProfileView(updatedProfile.role);
     setProfileSection(updatedProfile.role === "writer" ? "writer" : "reader");
     fetchTransactions(updatedProfile.uid);
-    if (updatedProfile.role === "admin") {
+    if (isAdminEmail(updatedProfile.email)) {
       fetchAdminData(updatedProfile);
     } else {
       fetchUserOrders(updatedProfile.uid);
+      if (isFirebaseConfigured) {
+        fetchMyWriterApplicationsFromFirestore(updatedProfile.uid).then(setMyWriterApplications);
+      }
+      if (activeNavView === "admin") {
+        setActiveNavView("home");
+      }
     }
     if (!isFirebaseConfigured) {
       localStorage.setItem("sandbox_user_uid", updatedProfile.uid);
@@ -1083,10 +1121,7 @@ export default function App() {
                   : activeNavView === item.id;
 
                 const isProfileItem = item.id === "profile";
-                const showAdminButton = isProfileItem && (
-                  currentUser?.email?.toLowerCase().trim() === "mohammad.001ekram@gmail.com" || 
-                  currentUser?.role === "admin"
-                );
+                const showAdminButton = isProfileItem && isAdminEmail(currentUser?.email);
 
                 return (
                   <React.Fragment key={item.id}>
@@ -1369,10 +1404,7 @@ export default function App() {
                 : activeNavView === item.id;
 
               const isProfileItem = item.id === "profile";
-              const showAdminButton = isProfileItem && (
-                currentUser?.email?.toLowerCase().trim() === "mohammad.001ekram@gmail.com" || 
-                currentUser?.role === "admin"
-              );
+              const showAdminButton = isProfileItem && isAdminEmail(currentUser?.email);
 
               return (
                 <React.Fragment key={item.id}>
@@ -1862,11 +1894,11 @@ export default function App() {
                       <History className="w-4 h-4 text-brand-amber animate-pulse" />
                       গ্লোবাল প্রিন্ট ইতিহাস (Global Print History)
                     </h3>
-                    {adminData.globalHistory.length === 0 ? (
+                    {(adminData.globalHistory.length > 0 ? adminData.globalHistory : publicGlobalHistory).length === 0 ? (
                       <p className="text-xs text-slate-400 py-4">এখনও কোনো প্রিন্ট ইতিহাস নেই।</p>
                     ) : (
                       <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
-                        {adminData.globalHistory.slice(0, 10).map((h: any, idx: number) => {
+                        {(adminData.globalHistory.length > 0 ? adminData.globalHistory : publicGlobalHistory).slice(0, 10).map((h: any, idx: number) => {
                           const borderColors = [
                             "border-l-3 border-brand-soft-teal bg-brand-soft-teal/5",
                             "border-l-3 border-brand-amber bg-brand-amber/5",
@@ -1926,22 +1958,35 @@ export default function App() {
                         </p>
                         <button
                           id="edit-bio-btn"
-                          onClick={() => {
+                          onClick={async () => {
+                            if (!currentUser) return;
                             const newBio = prompt("আপনার বায়োগ্রাফি লিখুন:", currentUser?.bio || "");
                             if (newBio !== null) {
                               const newName = prompt("আপনার নাম লিখুন:", currentUser?.displayName || "");
                               if (newName !== null) {
-                                fetch(`/api/users/${currentUser?.uid}`, {
-                                  method: "PUT",
-                                  headers: { "Content-Type": "application/json" },
-                                  body: JSON.stringify({ displayName: newName || currentUser?.displayName, bio: newBio })
-                                }).then(res => {
-                                  if (res.ok) {
+                                const updatedName = newName.trim() || currentUser.displayName;
+                                if (isFirebaseConfigured) {
+                                  const saved = await saveUserProfileToFirestore(currentUser.uid, {
+                                    displayName: updatedName,
+                                    bio: newBio
+                                  });
+                                  if (saved) {
                                     alert("প্রোফাইল সফলভাবে আপডেট হয়েছে!");
-                                    loadUserSession(currentUser!.uid);
-                                    fetchAdminData();
+                                    await loadUserSession(currentUser.uid, currentUser.email);
                                   }
-                                });
+                                } else {
+                                  fetch(`/api/users/${currentUser.uid}`, {
+                                    method: "PUT",
+                                    headers: { "Content-Type": "application/json" },
+                                    body: JSON.stringify({ displayName: updatedName, bio: newBio })
+                                  }).then(res => {
+                                    if (res.ok) {
+                                      alert("প্রোফাইল সফলভাবে আপডেট হয়েছে!");
+                                      loadUserSession(currentUser.uid);
+                                      fetchAdminData();
+                                    }
+                                  });
+                                }
                               }
                             }
                           }}
@@ -1984,7 +2029,16 @@ export default function App() {
                           <ReaderPanel
                             profile={currentUser}
                             posts={posts}
-                            authors={adminData.users}
+                            authors={(() => {
+                              const map = new Map<string, any>();
+                              adminData.users.forEach((u) => map.set(u.uid, u));
+                              posts.forEach((p) => {
+                                if (p.authorId && !map.has(p.authorId)) {
+                                  map.set(p.authorId, { uid: p.authorId, displayName: p.authorName || "লেখক", bio: "" });
+                                }
+                              });
+                              return Array.from(map.values());
+                            })()}
                             onAction={handleAction}
                             onOpenCoinsModal={() => setIsCoinsOpen(true)}
                             onOpenPost={handleOpenPostReader}
@@ -2004,7 +2058,10 @@ export default function App() {
                             onWithdrawRequest={handleWithdrawRequest}
                           />
                         ) : (() => {
-                          const userApp = (adminData.writerApplications || []).find(
+                          const appsList = (adminData.writerApplications && adminData.writerApplications.length > 0)
+                            ? adminData.writerApplications
+                            : myWriterApplications;
+                          const userApp = appsList.find(
                             (a) => a.userId === currentUser?.uid
                           );
                           if (userApp && userApp.status === "pending") {
@@ -2219,7 +2276,24 @@ export default function App() {
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {adminData.users.filter(u => u.role === "writer" && u.displayName.toLowerCase().includes(authorSearchQuery.toLowerCase())).map((writer) => {
+                      {(() => {
+                        const authorMap = new Map<string, any>();
+                        adminData.users
+                          .filter((u) => u.role === "writer")
+                          .forEach((w) => authorMap.set(w.uid, w));
+                        posts.forEach((p) => {
+                          if (p.authorId && !authorMap.has(p.authorId)) {
+                            authorMap.set(p.authorId, {
+                              uid: p.authorId,
+                              displayName: p.authorName || "লেখক",
+                              role: "writer",
+                              bio: "রিড-টু-প্রিন্টে প্রকাশিত লেখক।"
+                            });
+                          }
+                        });
+                        return Array.from(authorMap.values())
+                          .filter((w) => (w.displayName || "").toLowerCase().includes(authorSearchQuery.toLowerCase()))
+                          .map((writer) => {
                         const isFollowing = currentUser?.followingAuthors.includes(writer.uid) || false;
                         const writerPostsCount = posts.filter(p => p.authorId === writer.uid).length;
                         return (
@@ -2261,7 +2335,8 @@ export default function App() {
                             </div>
                           </div>
                         );
-                      })}
+                      });
+                      })()}
                     </div>
                   </div>
                 )}
@@ -3043,8 +3118,8 @@ export default function App() {
                   </button>
                 </div>
               </div>
-            ) : (
-              /* --- ADMIN PANEL VIEW --- */
+            ) : activeNavView === "admin" && isAdminEmail(currentUser?.email) ? (
+              /* --- ADMIN PANEL VIEW (Restricted exclusively to mohammad.001ekram@gmail.com) --- */
               <div className="max-w-6xl mx-auto">
                 <AdminPanel
                   profile={currentUser!}
@@ -3056,6 +3131,20 @@ export default function App() {
                   onRefreshAdminData={fetchAdminData}
                   onRefreshPosts={fetchPosts}
                 />
+              </div>
+            ) : (
+              <div className="max-w-lg mx-auto bg-white p-8 rounded-2xl border border-slate-200 text-center shadow-xs">
+                <ShieldAlert className="w-12 h-12 text-rose-500 mx-auto mb-3" />
+                <h3 className="text-base font-bold text-slate-800">অ্যাডমিন অ্যাক্সেস অনুমোদিত নয়</h3>
+                <p className="text-xs text-slate-500 mt-2">
+                  অ্যাডমিন প্যানেল দেখার জন্য নির্ধারিত অ্যাডমিন অ্যাকাউন্ট (mohammad.001ekram@gmail.com) দিয়ে লগইন করতে হবে।
+                </p>
+                <button
+                  onClick={() => setActiveNavView("home")}
+                  className="mt-4 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl cursor-pointer transition-all"
+                >
+                  হোমপেজে ফিরে যান
+                </button>
               </div>
             )}
           </main>
